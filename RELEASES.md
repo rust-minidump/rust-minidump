@@ -2,6 +2,7 @@
 
 * Add a `--no-symbolication` flag to the `minidump-stackwalk` program.
 * Add a `NoSymbolication` wrapper to `minidump-unwind`.
+* API BREAK: reworked the bitflip candidate model to consider register operand roles.
 
 # Version 0.27.0 (2026-08-11)
 
