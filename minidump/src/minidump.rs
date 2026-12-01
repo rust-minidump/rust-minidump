@@ -4966,6 +4966,7 @@ impl<'a> MinidumpException<'a> {
         system: Option<&MinidumpSystemInfo>,
         misc: Option<&MinidumpMiscInfo>,
     ) -> io::Result<()> {
+        let record = &self.raw.exception_record;
         write!(
             f,
             "MINIDUMP_EXCEPTION
@@ -4977,17 +4978,20 @@ impl<'a> MinidumpException<'a> {
   exception_record.number_parameters         = {}
 ",
             self.thread_id,
-            self.raw.exception_record.exception_code,
-            self.raw.exception_record.exception_flags,
-            self.raw.exception_record.exception_record,
-            self.raw.exception_record.exception_address,
-            self.raw.exception_record.number_parameters,
+            record.exception_code,
+            record.exception_flags,
+            record.exception_record,
+            record.exception_address,
+            record.number_parameters,
         )?;
-        for i in 0..self.raw.exception_record.number_parameters as usize {
+        for (i, info) in record.exception_information[0..record.number_parameters as usize]
+            .iter()
+            .enumerate()
+        {
             writeln!(
                 f,
                 "  exception_record.exception_information[{:2}] = {:#x}",
-                i, self.raw.exception_record.exception_information[i]
+                i, info
             )?;
         }
         write!(
