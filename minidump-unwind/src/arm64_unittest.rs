@@ -15,6 +15,7 @@ struct TestFixture {
     pub raw: Context,
     pub modules: MinidumpModuleList,
     pub symbols: HashMap<String, String>,
+    pub os: Os,
 }
 
 impl TestFixture {
@@ -28,6 +29,7 @@ impl TestFixture {
                 MinidumpModule::new(0x50000000, 0x10000, "module2"),
             ]),
             symbols: HashMap::new(),
+            os: Os::Windows,
         }
     }
 
@@ -41,6 +43,7 @@ impl TestFixture {
                 MinidumpModule::new(0x10000000000000, 0x10000, "high-module"),
             ]),
             symbols: HashMap::new(),
+            os: Os::Windows,
         }
     }
 
@@ -55,6 +58,7 @@ impl TestFixture {
                 MinidumpModule::new(0xa000_0000_0000_0000, 0x10000, "highest-module"),
             ]),
             symbols: HashMap::new(),
+            os: Os::Windows,
         }
     }
 
@@ -74,7 +78,7 @@ impl TestFixture {
             endian: scroll::LE,
         };
         let system_info = SystemInfo {
-            os: Os::Windows,
+            os: self.os,
             os_version: None,
             os_build: None,
             cpu: Cpu::Arm64,
@@ -952,6 +956,55 @@ async fn test_frame_pointer_ptr_auth_strip() {
             unreachable!();
         }
     }
+}
+
+#[tokio::test]
+async fn test_frame_pointer_ptr_auth_strip_android() {
+    // Android arm64 uses a 39-bit address space, so PAC signatures start at bit 39.
+    // Addresses taken from a real Android 17 minidump (Chromium built with pac-ret).
+    let mut f = TestFixture::new();
+    f.os = Os::Android;
+    f.modules = MinidumpModuleList::from_modules(vec![
+        MinidumpModule::new(0x70_4e50_5000, 0xccd_4038, "libchrome.so"),
+        MinidumpModule::new(0x71_bf06_8000, 0x1e_38b8, "ld-android.so"),
+    ]);
+    let mut stack = Section::new();
+    stack.start().set_const(0x70_874f_dd70);
+
+    let return_address1 = 0x70_518c_9cb8u64;
+    let return_address2 = 0x70_5905_d850u64;
+    let authenticated_return_address1 = 0x0b70_518c_9cb8u64;
+    let authenticated_return_address2 = 0x6b70_5905_d850u64;
+
+    let frame0_fp = Label::new();
+    let frame1_fp = Label::new();
+    let frame2_fp = Label::new();
+
+    stack = stack
+        .mark(&frame0_fp)
+        .D64(&frame1_fp)
+        .D64(authenticated_return_address1)
+        .append_repeated(0, 64)
+        .mark(&frame1_fp)
+        .D64(&frame2_fp)
+        .D64(authenticated_return_address2)
+        .append_repeated(0, 64)
+        .mark(&frame2_fp)
+        .D64(0)
+        .D64(0);
+
+    f.raw.set_register("pc", 0x70_518c_bc70);
+    f.raw.set_register("lr", 0x70_518c_bc6c);
+    f.raw.set_register("fp", frame0_fp.value().unwrap());
+    f.raw.set_register("sp", stack.start().value().unwrap());
+
+    let s = f.walk_stack(stack).await;
+    let pcs: Vec<_> = s.frames.iter().map(|frame| frame.instruction).collect();
+    // Callers report the call instruction (return address - 4), as the arm64 walker does.
+    assert_eq!(
+        pcs,
+        vec![0x70_518c_bc70, return_address1 - 4, return_address2 - 4]
+    );
 }
 
 const CALLEE_SAVE_REGS: &[&str] = &[
