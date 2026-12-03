@@ -1,5 +1,10 @@
 # Unreleased
 
+Nothing Yet!
+
+
+# Version 0.28.0 (2026-12-03)
+
 * Add a `--no-symbolication` flag to the `minidump-stackwalk` program.
 * Add a `NoSymbolication` wrapper to `minidump-unwind`.
 * API BREAK: Reworked the bitflip candidate model to consider register operand
