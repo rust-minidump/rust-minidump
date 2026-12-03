@@ -1,7 +1,6 @@
 # Unreleased
 
-Nothing Yet!
-
+* Updated the framehop crate
 
 # Version 0.28.0 (2026-12-03)
 
