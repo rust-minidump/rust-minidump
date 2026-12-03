@@ -2,7 +2,17 @@
 
 * Add a `--no-symbolication` flag to the `minidump-stackwalk` program.
 * Add a `NoSymbolication` wrapper to `minidump-unwind`.
-* API BREAK: reworked the bitflip candidate model to consider register operand roles.
+* API BREAK: Reworked the bitflip candidate model to consider register operand
+  roles in the `minidump-processor` crate.
+* NEW API: Exposed the `CrashpadModuleInfo` and `CrashpadInfo` structures in the
+  `minidump-processor` crate.
+* NEW API: Exposed the `UnifiedMemoryInfo::is_accessible()` function in the
+  `minidump` crate.
+* API BREAK: Added dozens of new Windows error codes to the `minidump-common`
+  crate and removed the `STATUS_ADMINLESS_ACCESS_DENIED` value which has been
+  removed from the Windows SDKs.
+* NEW API: Exposed the `NoSymbolication` structure in the `minidump-unwind`
+  crate.
 
 # Version 0.27.0 (2026-08-11)
 
