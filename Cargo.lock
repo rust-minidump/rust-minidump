@@ -169,7 +169,7 @@ checksum = "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da"
 
 [[package]]
 name = "breakpad-symbols"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "async-trait",
  "cab",
@@ -1214,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "minidump"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "arbitrary",
  "ctor",
@@ -1239,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "minidump-common"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "arbitrary",
  "bitflags",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "minidump-processor"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "async-trait",
  "breakpad-symbols",
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "minidump-stackwalk"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "clap",
  "indicatif",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "minidump-synth"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "minidump-common",
  "scroll 0.13.0",
@@ -1304,7 +1304,7 @@ dependencies = [
 
 [[package]]
 name = "minidump-unwind"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "async-trait",
  "breakpad-symbols",
