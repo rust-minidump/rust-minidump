@@ -5,6 +5,7 @@
 // their context types.
 
 use super::impl_prelude::*;
+use minidump::system_info::Os;
 use minidump::{
     CpuContext, MinidumpContext, MinidumpContextValidity, MinidumpModuleList, MinidumpRawContext,
     Module,
@@ -48,7 +49,7 @@ where
     let new_valid = MinidumpContextValidity::Some(stack_walker.caller_validity);
 
     // Apply ptr auth stripping
-    let caller_pc = ptr_auth_strip(args.modules, caller_pc);
+    let caller_pc = ptr_auth_strip(args.modules, args.system_info.os, caller_pc);
     stack_walker
         .caller_ctx
         .set_register(PROGRAM_COUNTER, caller_pc);
@@ -57,17 +58,19 @@ where
         .caller_ctx
         .get_register(LINK_REGISTER, &new_valid)
     {
-        stack_walker
-            .caller_ctx
-            .set_register(LINK_REGISTER, ptr_auth_strip(args.modules, lr));
+        stack_walker.caller_ctx.set_register(
+            LINK_REGISTER,
+            ptr_auth_strip(args.modules, args.system_info.os, lr),
+        );
     }
     if let Some(fp) = stack_walker
         .caller_ctx
         .get_register(FRAME_POINTER, &new_valid)
     {
-        stack_walker
-            .caller_ctx
-            .set_register(FRAME_POINTER, ptr_auth_strip(args.modules, fp));
+        stack_walker.caller_ctx.set_register(
+            FRAME_POINTER,
+            ptr_auth_strip(args.modules, args.system_info.os, fp),
+        );
     }
 
     trace!(
@@ -193,15 +196,15 @@ where
             last_fp + POINTER_WIDTH * 2,
         )
     };
-    let caller_fp = ptr_auth_strip(args.modules, caller_fp);
-    let caller_pc = ptr_auth_strip(args.modules, caller_pc);
+    let caller_fp = ptr_auth_strip(args.modules, args.system_info.os, caller_fp);
+    let caller_pc = ptr_auth_strip(args.modules, args.system_info.os, caller_pc);
     let caller_lr = if caller_fp == 0 {
         None
     } else {
         caller_fp
             .checked_add(POINTER_WIDTH)
             .and_then(|caller_lr_addr| args.stack_memory.get_memory_at_address(caller_lr_addr))
-            .map(|caller_lr| ptr_auth_strip(args.modules, caller_lr))
+            .map(|caller_lr| ptr_auth_strip(args.modules, args.system_info.os, caller_lr))
     };
 
     // Don't accept obviously wrong instruction pointers.
@@ -241,7 +244,7 @@ where
     Some(StackFrame::from_context(context, FrameTrust::FramePointer))
 }
 
-fn ptr_auth_strip(modules: &MinidumpModuleList, ptr: Pointer) -> Pointer {
+fn ptr_auth_strip(modules: &MinidumpModuleList, os: Os, ptr: Pointer) -> Pointer {
     // ARMv8.3 introduced a code hardening system called "Pointer Authentication"
     // which is used on Apple platforms. It adds some extra high bits to the
     // several pointers when they get pushed to memory, including the return
@@ -258,6 +261,9 @@ fn ptr_auth_strip(modules: &MinidumpModuleList, ptr: Pointer) -> Pointer {
     // To help us guess, we have a few pieces of information:
     //
     // * Apple seems to default to a 17/47 split, so 47 bits for "real" is a good baseline
+    // * Linux/Android kernels use a 39-bit (Android's default) or 48-bit address space, so
+    //   39 bits is the baseline there: a 47-bit one leaves PAC bits 39..46 in Android
+    //   pointers. On 48-bit kernels modules are mapped above 2^39, which widens the mask.
     // * We know the address ranges of various loaded (and unloaded modules)
     // * We know the address range of the stacks
     // * We *can* know the address range of some sections of the heap (MemoryList)
@@ -266,7 +272,10 @@ fn ptr_auth_strip(modules: &MinidumpModuleList, ptr: Pointer) -> Pointer {
     // Right now we only incorporate the first two. Ideally we would process all those sources
     // once at the start of stack walking and pass it down to the ARM stackwalker but that's
     // a lot of annoying rewiring that won't necessarily improve results.
-    let apple_default_max_addr = (1 << 47) - 1;
+    let default_max_addr = match os {
+        Os::Linux | Os::Android => (1 << 39) - 1,
+        _ => (1 << 47) - 1,
+    };
     let max_module_addr = modules
         .by_addr()
         .next_back()
@@ -276,7 +285,7 @@ fn ptr_auth_strip(modules: &MinidumpModuleList, ptr: Pointer) -> Pointer {
                 .saturating_add(last_module.size())
         })
         .unwrap_or(0);
-    let max_addr = u64::max(apple_default_max_addr, max_module_addr);
+    let max_addr = u64::max(default_max_addr, max_module_addr);
 
     // We can convert a "highest" address into a suitable mask by getting the next_power_of_two
     // (a single bit >= the max) and subtracting one from it (producing all 1's <= that bit).
@@ -286,7 +295,7 @@ fn ptr_auth_strip(modules: &MinidumpModuleList, ptr: Pointer) -> Pointer {
     // * the max addr being a power of two already means we will actually lose that one value
     //
     // The first case is handled by using checked_next_power_of_two. The second case isn't really
-    // handled by it very improbable. We do however make sure the apple max isn't a power of two.
+    // handled by it very improbable. We do however make sure the default maxes aren't powers of two.
     let mask = max_addr
         .checked_next_power_of_two()
         .map(|high_bit| high_bit - 1)
