@@ -1,6 +1,9 @@
 # Unreleased
 
-Nothing Yet!
+* API BREAK: `ExceptionInfo::address` in the `minidump-processor` crate is now a
+  `CrashAddress`, which separates real memory addresses from the value a Linux SIGSYS
+  reports in their place. Address-based analysis (bit-flips, guard pages, adjusted
+  addresses) no longer runs on SIGSYS crashes. The text and JSON output are unchanged.
 
 
 # Version 0.28.1 (2026-12-04)
