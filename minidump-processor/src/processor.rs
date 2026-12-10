@@ -16,7 +16,8 @@ use minidump_unwind::{
 use crate::op_analysis::MemoryAddressInfo;
 use crate::process_state::{CrashpadInfo, LinuxStandardBase, ProcessState};
 use crate::{
-    arg_recovery, evil, AdjustedAddress, CrashInconsistency, LinuxProcLimits, LinuxProcStatus,
+    arg_recovery, evil, AdjustedAddress, CrashAddress, CrashInconsistency, LinuxProcLimits,
+    LinuxProcStatus,
 };
 
 /// Configuration of the processor's exact behaviour.
@@ -645,7 +646,10 @@ impl<'a> MinidumpInfo<'a> {
         let exception = self.exception.as_ref()?;
 
         let reason = exception.get_crash_reason(self.system_info.os, self.system_info.cpu);
-        let address = exception.get_crash_address(self.system_info.os, self.system_info.cpu);
+        let address = CrashAddress::new(
+            reason,
+            exception.get_crash_address(self.system_info.os, self.system_info.cpu),
+        );
 
         let stack_memory_ref = self
             .thread_list
@@ -682,21 +686,24 @@ impl<'a> MinidumpInfo<'a> {
                     });
                     let addresses = addresses.as_deref();
 
-                    let adjusted_address = try_detect_null_pointer_in_disguise(addresses)
-                        .map(|offset| AdjustedAddress::NullPointerWithOffset(offset.into()))
-                        .or_else(|| {
-                            try_get_non_canonical_crash_address(
-                                &self.system_info,
-                                addresses,
-                                reason,
-                                address,
-                            )
-                            .map(|addr| AdjustedAddress::NonCanonical(addr.into()))
-                        });
+                    // There's nothing to adjust if the crash didn't report a memory address.
+                    let adjusted_address = address.memory_address().and_then(|address| {
+                        try_detect_null_pointer_in_disguise(addresses)
+                            .map(|offset| AdjustedAddress::NullPointerWithOffset(offset.into()))
+                            .or_else(|| {
+                                try_get_non_canonical_crash_address(
+                                    &self.system_info,
+                                    addresses,
+                                    reason,
+                                    address,
+                                )
+                                .map(|addr| AdjustedAddress::NonCanonical(addr.into()))
+                            })
+                    });
 
                     exception_info = Some(crate::ExceptionInfo::with_op_analysis(
                         reason,
-                        address.into(),
+                        address,
                         adjusted_address,
                         op_analysis,
                     ));
@@ -707,8 +714,7 @@ impl<'a> MinidumpInfo<'a> {
             }
         }
 
-        let info =
-            exception_info.unwrap_or_else(|| crate::ExceptionInfo::new(reason, address.into()));
+        let info = exception_info.unwrap_or_else(|| crate::ExceptionInfo::new(reason, address));
 
         Some(ExceptionDetails { info, context })
     }
@@ -748,14 +754,16 @@ impl<'a> MinidumpInfo<'a> {
             // If we think the address is a null pointer with an offset, don't try bit flips.
             Some(AdjustedAddress::NullPointerWithOffset(_)) => None,
             // Try the crashing address if no adjustments have been made.
-            None => Some((
-                info.address.0,
-                if self.system_info.cpu != system_info::Cpu::X86_64 {
-                    BitRange::All
-                } else {
-                    BitRange::Amd64Canononical
-                },
-            )),
+            None => info.address.memory_address().map(|address| {
+                (
+                    address,
+                    if self.system_info.cpu != system_info::Cpu::X86_64 {
+                        BitRange::All
+                    } else {
+                        BitRange::Amd64Canononical
+                    },
+                )
+            }),
         };
         if let Some((address, bit_range)) = bit_flip_address {
             let memory_op = MemoryOperation::from_crash_reason(&info.reason);
@@ -792,7 +800,10 @@ impl<'a> MinidumpInfo<'a> {
     pub fn check_for_guard_pages(&self, exception_details: &mut ExceptionDetails<'a>) {
         let info = &mut exception_details.info;
 
-        info.fault_in_guard_page = is_likely_guard_page(info.address.0, &self.memory_info);
+        info.fault_in_guard_page = info
+            .address
+            .memory_address()
+            .is_some_and(|address| is_likely_guard_page(address, &self.memory_info));
 
         if let Some(access_list) = &mut info.memory_access_list {
             for access in &mut access_list.accesses {
@@ -841,11 +852,14 @@ impl<'a> MinidumpInfo<'a> {
             CrashReason::WindowsAccessViolation(WinAccess::READ) => {
                 // To conclude with certainty that it is a non-canonical access exception,
                 // need to check if crashing access (READ 0xffffffffffffffff) is actually not among accesses
-                let is_gpf = represents_general_protection_fault(
-                    self.system_info.os,
-                    exception_details.info.reason,
-                    exception_details.info.address.0,
-                ) && self.crashing_access_is_not_among_accesses(exception_details);
+                let crash_address = exception_details.info.address.memory_address();
+                let is_gpf = crash_address.is_some_and(|address| {
+                    represents_general_protection_fault(
+                        self.system_info.os,
+                        exception_details.info.reason,
+                        address,
+                    )
+                }) && self.crashing_access_is_not_among_accesses(exception_details);
                 let gpf_implies_non_canonical = exception_details
                     .info
                     .instruction_properties
@@ -925,7 +939,9 @@ impl<'a> MinidumpInfo<'a> {
         };
 
         let info = &exception_details.info;
-        let crash_address = info.address.0;
+        let Some(crash_address) = info.address.memory_address() else {
+            return false;
+        };
         let has_access_derivable_instruction = info
             .instruction_properties
             .as_ref()
@@ -965,7 +981,9 @@ impl<'a> MinidumpInfo<'a> {
             use minidump_common::errors::ExceptionCodeWindowsAccessType as WinAccess;
 
             let info = &exception_details.info;
-            let crash_address = info.address.0;
+            let Some(crash_address) = info.address.memory_address() else {
+                return false;
+            };
 
             if let Some(mi) = self.memory_info.memory_info_at_address(crash_address) {
                 matches!(
@@ -1191,7 +1209,7 @@ impl<'a> MinidumpInfo<'a> {
 }
 
 impl crate::ExceptionInfo {
-    fn new(reason: CrashReason, address: crate::Address) -> Self {
+    fn new(reason: CrashReason, address: CrashAddress) -> Self {
         Self {
             reason,
             address,
@@ -1208,7 +1226,7 @@ impl crate::ExceptionInfo {
 
     fn with_op_analysis(
         reason: CrashReason,
-        address: crate::Address,
+        address: CrashAddress,
         adjusted_address: Option<AdjustedAddress>,
         op_analysis: crate::op_analysis::OpAnalysis,
     ) -> Self {

@@ -207,13 +207,9 @@ impl From<MinidumpLinuxProcLimits<'_>> for LinuxProcLimits {
 pub struct ExceptionInfo {
     /// a `CrashReason` describing the crash reason.
     pub reason: CrashReason,
-    /// The memory address implicated in the crash.
-    ///
-    /// If the crash reason implicates memory, this is the memory address that
-    /// caused the crash. For data access errors this will be the data address
-    /// that caused the fault. For code errors, this will be the address of the
-    /// instruction that caused the fault.
-    pub address: Address,
+    /// The address the exception record reports for the crash, or whatever the crash reason
+    /// stores in that slot instead. See `CrashAddress`.
+    pub address: CrashAddress,
     //  Whether the crash address falls within a guard page.
     //
     //  This would typically indicate a stack overflow or a buffer overrun.
@@ -252,6 +248,62 @@ pub enum AdjustedAddress {
     NonCanonical(Address),
     /// The base pointer was null; offset from base is provided here.
     NullPointerWithOffset(AddressOffset),
+}
+
+/// The value an exception record reports alongside the crash reason
+///
+/// Most crash reasons report a memory address there, but some reuse the slot for a value
+/// that isn't one. Only `Memory` should be treated as an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(into = "String")]
+pub enum CrashAddress {
+    /// The memory address implicated in the crash.
+    ///
+    /// For data access errors this is the data address that caused the fault. For code
+    /// errors, this is the address of the instruction that caused the fault.
+    Memory(Address),
+    /// A Linux SIGSYS crash is a rejected system call, not a faulting memory access. The
+    /// kernel stores the address of the system call instruction here, and Firefox's seccomp
+    /// sandbox replaces that with the number of the rejected system call.
+    Syscall(u64),
+}
+
+impl CrashAddress {
+    /// Interprets the address reported by an exception record with the given crash reason.
+    pub(crate) fn new(reason: CrashReason, address: u64) -> Self {
+        use minidump_common::errors::ExceptionCodeLinux;
+
+        match reason {
+            CrashReason::LinuxSigsys(_)
+            | CrashReason::LinuxGeneral(ExceptionCodeLinux::SIGSYS, _) => Self::Syscall(address),
+            _ => Self::Memory(Address(address)),
+        }
+    }
+
+    /// The memory address implicated in the crash, if the exception record reports one.
+    pub fn memory_address(&self) -> Option<u64> {
+        match *self {
+            Self::Memory(address) => Some(address.0),
+            Self::Syscall(_) => None,
+        }
+    }
+}
+
+// Both variants print as a plain hex value, so the text and JSON output look the same as they
+// did when this was always an `Address`. The crash reason tells readers which one it is.
+impl std::fmt::Display for CrashAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match *self {
+            Self::Memory(address) => address.fmt(f),
+            Self::Syscall(value) => Address(value).fmt(f),
+        }
+    }
+}
+
+impl From<CrashAddress> for String {
+    fn from(a: CrashAddress) -> Self {
+        a.to_string()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
