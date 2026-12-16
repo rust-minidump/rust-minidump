@@ -1958,7 +1958,12 @@ impl<'a> MinidumpStream<'a> for MinidumpHandleDataStream {
         // Skip the header
         offset = size_of_header as usize;
 
-        let mut descriptors = Vec::<MinidumpHandleDescriptor>::with_capacity(number_of_entries);
+        // `SizeOfDescriptor` comes from the file: if it is 0 (or otherwise bogus) the bound
+        // check above passes for any count, so never size the reservation from the count alone.
+        // Cap it by how many of the smallest valid descriptor the stream bytes could hold.
+        let most = bytes.len() / md::MINIDUMP_HANDLE_DESCRIPTOR::size_with(&endian);
+        let mut descriptors =
+            Vec::<MinidumpHandleDescriptor>::with_capacity(number_of_entries.min(most));
         for _ in 0..number_of_entries {
             let descriptor: MinidumpHandleDescriptor = bytes
                 .gread_with(&mut offset, ctx)
@@ -7557,6 +7562,29 @@ mod test {
                 .expect("The `object_name` field must be populated"),
             OBJECT_NAME
         );
+    }
+
+    #[test]
+    fn test_handle_data_stream_zero_descriptor_size() {
+        // A header claiming 0xFFFFFFFF descriptors of size 0 passes the bounds check
+        // (0 * count == 0), so the reader must not reserve memory based on the count.
+        let header = md::MINIDUMP_HANDLE_DATA_STREAM {
+            size_of_header: mem::size_of::<md::MINIDUMP_HANDLE_DATA_STREAM>() as u32,
+            size_of_descriptor: 0,
+            number_of_descriptors: 0xFFFF_FFFF,
+            reserved: 0,
+        };
+        let stream = SimpleStream {
+            stream_type: MINIDUMP_STREAM_TYPE::HandleDataStream as u32,
+            section: Section::with_endian(Endian::Little)
+                .D32(header.size_of_header)
+                .D32(header.size_of_descriptor)
+                .D32(header.number_of_descriptors)
+                .D32(header.reserved),
+        };
+        let dump =
+            read_synth_dump(SynthMinidump::with_endian(Endian::Little).add_stream(stream)).unwrap();
+        assert!(dump.get_stream::<MinidumpHandleDataStream>().is_err());
     }
 
     #[test]
