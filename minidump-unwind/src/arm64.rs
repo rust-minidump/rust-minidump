@@ -34,7 +34,7 @@ where
 {
     trace!("trying cfi");
 
-    let _last_sp = ctx.get_register(STACK_POINTER, args.valid())?;
+    let last_sp = ctx.get_register(STACK_POINTER, args.valid())?;
 
     let mut stack_walker = CfiStackWalker::from_ctx_and_args(ctx, args, callee_forwarded_regs)?;
     stack_walker.callee_lr_is_heuristic = args.callee_frame.trust == FrameTrust::FramePointer;
@@ -49,6 +49,12 @@ where
 
     // Apply ptr auth stripping
     let caller_pc = ptr_auth_strip(args.modules, caller_pc);
+
+    // CFI that yields the frame we started from is useless, try the other strategies.
+    if caller_sp == last_sp && caller_pc == ctx.get_register_always(PROGRAM_COUNTER) {
+        return None;
+    }
+
     stack_walker
         .caller_ctx
         .set_register(PROGRAM_COUNTER, caller_pc);
