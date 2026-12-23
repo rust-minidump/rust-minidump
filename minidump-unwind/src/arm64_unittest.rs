@@ -1575,3 +1575,32 @@ async fn test_frame_pointer_infinite_equality() {
 
     // Never get to frame 2, alas!
 }
+
+#[tokio::test]
+async fn test_cfi_same_frame_falls_back_to_frame_pointer() {
+    // If pc == lr in the context, `.cfa: sp .ra: x30` yields the frame we started from.
+    let mut f = TestFixture::new();
+    let mut stack = Section::new();
+    stack.start().set_const(0x80000000);
+    let frame0_fp = Label::new();
+    stack = stack
+        .append_repeated(0, 16)
+        .mark(&frame0_fp)
+        .D64(0)
+        .D64(0x40003044)
+        .append_repeated(0, 64);
+
+    f.raw.set_register("pc", 0x40002044);
+    f.raw.set_register("lr", 0x40002044);
+    f.raw.set_register("fp", frame0_fp.value().unwrap());
+    f.raw.set_register("sp", stack.start().value().unwrap());
+    f.add_symbols(
+        String::from("module1"),
+        String::from("STACK CFI INIT 2000 100 .cfa: sp .ra: x30\n"),
+    );
+
+    let s = f.walk_stack(stack).await;
+    assert_eq!(s.frames.len(), 2);
+    assert_eq!(s.frames[1].trust, FrameTrust::FramePointer);
+    assert_eq!(s.frames[1].resume_address, 0x40003044);
+}
