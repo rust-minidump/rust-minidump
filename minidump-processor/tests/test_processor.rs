@@ -7,7 +7,9 @@ use minidump::{
     Module,
 };
 use minidump_common::format::MemoryProtection;
-use minidump_processor::{BitFlipDetails, Limit, LinuxStandardBase, PossibleBitFlip, ProcessState};
+use minidump_processor::{
+    Address, BitFlipDetails, CrashAddress, Limit, LinuxStandardBase, PossibleBitFlip, ProcessState,
+};
 use minidump_unwind::{simple_symbol_supplier, CallStackInfo, FrameTrust, Symbolizer};
 use std::path::{Path, PathBuf};
 
@@ -61,7 +63,10 @@ async fn test_processor() {
     // TODO:
     // assert_eq!(state.system_info.cpu_info.unwrap(),
     // "GenuineIntel family 6 model 13 stepping 8");
-    assert_eq!(state.exception_info.unwrap().address.0, 0x45);
+    assert_eq!(
+        state.exception_info.unwrap().address,
+        CrashAddress::Memory(Address(0x45))
+    );
     assert_eq!(state.threads.len(), 2);
     assert_eq!(state.requesting_thread.unwrap(), 0);
 
@@ -572,6 +577,60 @@ async fn test_bit_flip_arm64() {
     let state = read_synth_dump(dump).await;
 
     assert!(bit_flips(state).is_empty());
+}
+
+// A SIGSYS doesn't report a memory address (Firefox's seccomp sandbox puts the syscall number
+// there), so none of the address analysis may run on it. This is the test_bit_flip dump, which
+// does produce a candidate when 0x80400 is treated as an address.
+#[tokio::test]
+async fn test_linux_sigsys_address_is_not_memory() {
+    use minidump_common::errors::{ExceptionCodeLinux, ExceptionCodeLinuxSigsysKind};
+
+    // SYS_SECCOMP gives CrashReason::LinuxSigsys, an unknown si_code gives LinuxGeneral.
+    for si_code in [ExceptionCodeLinuxSigsysKind::SYS_SECCOMP as u32, 0x7f] {
+        let context = minidump_synth::amd64_context(Endian::Little, 0, 0);
+
+        let stack = Memory::with_section(Section::with_endian(Endian::Little), 0);
+        let heap_info = MemoryInfo::new(
+            Endian::Little,
+            0x80000,
+            0x80000,
+            0,
+            8,
+            0,
+            MemoryProtection::PAGE_EXECUTE_READWRITE.bits(),
+            0,
+        );
+
+        let thread = Thread::new(Endian::Little, 1, &stack, &context);
+        let system_info = SystemInfo::new(Endian::Little)
+            .set_processor_architecture(
+                minidump_common::format::ProcessorArchitecture::PROCESSOR_ARCHITECTURE_AMD64 as u16,
+            )
+            .set_platform_id(minidump_common::format::PlatformId::Linux as u32);
+
+        let mut ex = Exception::new(Endian::Little);
+        ex.thread_id = 1;
+        ex.exception_record.exception_address = 0x80400;
+        ex.exception_record.exception_code = ExceptionCodeLinux::SIGSYS as u32;
+        ex.exception_record.exception_flags = si_code;
+
+        let dump = SynthMinidump::with_endian(Endian::Little)
+            .add_thread(thread)
+            .add_exception(ex)
+            .add_system_info(system_info)
+            .add(context)
+            .add_memory(stack)
+            .add_memory_info(heap_info);
+
+        let state = read_synth_dump(dump).await;
+        let info = state.exception_info.expect("missing exception info");
+
+        assert_eq!(info.address, CrashAddress::Syscall(0x80400));
+        assert_eq!(info.address.to_string(), "0x0000000000080400");
+        assert!(!info.fault_in_guard_page);
+        assert!(info.possible_bit_flips.is_empty());
+    }
 }
 
 #[cfg_attr(not(feature = "disasm_amd64"), ignore = "requires disassembly")]
