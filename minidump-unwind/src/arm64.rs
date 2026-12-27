@@ -475,18 +475,9 @@ where
         trace!("stack pointer went backwards, assuming unwind complete");
         return None;
     }
-    if sp == last_sp {
-        // Arm leaf functions and function-entry CFI may leave sp unchanged.
-        // Require the instruction pointer to change so this allowance cannot
-        // trivially repeat the same frame forever.
-        let caller_pc = frame.context.get_instruction_pointer();
-        let callee_pc = ctx.get_register_always(PROGRAM_COUNTER);
-        let is_context_leaf = args.callee_frame.trust == FrameTrust::Context;
-        let is_cfi_entry = frame.trust == FrameTrust::CallFrameInfo;
-        if caller_pc == callee_pc || !(is_context_leaf || is_cfi_entry) {
-            trace!("stack pointer did not advance, assuming unwind complete");
-            return None;
-        }
+    if sp == last_sp && frame.trust != FrameTrust::CallFrameInfo {
+        trace!("stack pointer did not advance, assuming unwind complete");
+        return None;
     }
 
     // Ok, the frame now seems well and truly valid, do final cleanup.
