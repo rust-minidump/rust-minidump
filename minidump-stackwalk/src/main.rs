@@ -396,7 +396,7 @@ async fn main_result() -> std::io::Result<()> {
 
     // Now overload the defaults
     options.evil_json = cli.evil_json.as_deref();
-    options.recover_function_args = cli.recover_function_args;
+    options.recover_function_args |= cli.recover_function_args;
 
     // Register for instractive updates, if we want them
     let interactive_enabled = !json && !cli.no_interactive && cli.output_file.is_none();

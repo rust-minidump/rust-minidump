@@ -320,6 +320,29 @@ fn test_human_unstable_all() {
 }
 
 #[test]
+fn test_unstable_all_recovers_function_args() {
+    // The sample dump's symbols normally omit the parameter list.
+    let symbols = test_output("args.sym");
+    std::fs::write(
+        &symbols,
+        "MODULE windows x86 5A9832E5287241C1838ED98914E9B7FF1 test_app.pdb\n\
+         FUNC 4290 18 4 CrashFunction(int)\n",
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_minidump-stackwalk"))
+        .args(["--features", "unstable-all", "../testdata/test.dmp"])
+        .arg(symbols)
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains("arg 0 (int)"));
+}
+
+#[test]
 fn test_human_symbols() {
     // For a while this didn't parse right
     let bin = env!("CARGO_BIN_EXE_minidump-stackwalk");
